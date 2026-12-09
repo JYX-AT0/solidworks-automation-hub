@@ -1,0 +1,60 @@
+# 给 AI Agent 的 SolidWorks 建模规则（实机验证硬约束）
+# 粘到 Cursor Rules / Antigravity Instructions / 系统提示词里。
+# 这些不是偏好，是 SolidWorks COM 的真实坑，违反就会静默失败。
+
+## 零、出问题先做这两件事
+1. 调 `solidworks_doctor` 看环境：连接状态、版本、模板、可用接口、文档内真实基准面名。
+2. 换过电脑/升级过 SolidWorks 后跑：`python doctor.py --repair`（修客户端过期路径）。
+不要凭猜测改代码，先看 doctor 的输出。
+
+## 一、两条建模路线
+* **路线 B（需要可编辑特征树 / 装配体 / 工程图）**
+  `solidworks_new_document` → `solidworks_sketch_and_extrude` /
+  `solidworks_sketch_and_revolve` → `solidworks_add_fillet_or_chamfer` /
+  `solidworks_circular_pattern` → `solidworks_assembly_add_component` +
+  `solidworks_assembly_add_mate` → `solidworks_create_3view_drawing`
+* **路线 A（复杂曲面 / 扭转叶片 / 数百实体）**
+  写 Python OpenCASCADE 脚本产出多实体 `.stp`，再
+  `solidworks_run_step_script_and_import` 静默导入、另存 `.SLDPRT`、体检实体/包围盒/质量。
+
+每完成一步调 `solidworks_inspect_view_image` 看图复核，别连做十步再回头看。
+
+## 二、必须在面上打孔/倒角时
+禁止盲猜 3D 坐标。顺序：
+`solidworks_list_planar_faces` → `solidworks_select_face_by_normal`（或
+`solidworks_select_edges_by_face_normal` / `solidworks_select_by_ray`）→
+`solidworks_add_fillet_or_chamfer`。
+
+## 三、单位与坐标
+* 所有工具入参都是 **mm**，内部转 m。
+* 想在「距基准面 d 处」开始切/拉伸，用参考基准面（`InsertRefPlane`），
+  不要用切除的起始偏移（实测 `T0=2` 的偏移起点会静默失败）。
+* 负偏移基准面需要 `OptionFlip`（约束值 8+256），否则基准面会落回 0 位。
+
+## 四、切除的铁律
+1. **草绘面必须落在实体内部**，切除方向朝外。基准面在实体外 → `FeatureCut4` 返回 None。
+2. 双向切除要 `Sd=False`（单参 True 时 T2 被忽略）。
+3. 别留 1mm 以下的薄壳（会退化面失败），基准面离表面至少 2mm。
+
+## 五、装配
+1. 插入组件后组件**默认是固定的**，要加配合必须先 `make_fixed=False` 解除固定，
+   否则报「位于固定的零部件之间 / 装配体过定义」。
+2. 配合实体引用格式：`特征名@组件名@装配体名`
+   （如 `前视基准面@护木-1@狙击步枪装配体`）。
+   裸名字会解析到装配体自身的基准面 —— 这是建错配合的头号原因。
+   知道组件名就传 `component1` / `component2`。
+3. `align` 默认 `closest`；`anti_aligned` 会把零件翻到另一侧，除非你确实要镜像。
+4. 如果插入组件连续失败（四个接口都返回 None/status=2），别反复重试：
+   调 `solidworks_repair_session` 看诊断；只有用户确认可以丢弃未保存文档时，
+   才传 `allow_restart=True` 让它重启 SolidWorks 后再试。
+
+## 六、保存
+* 用 `solidworks_save_as`，返回里看 `overwrote_open_document` 与 `file_size_bytes`。
+* 覆盖「当前已打开的同一文件」时它内部走临时文件替换；如果返回的体积与预期不符，
+  用 `solidworks_get_bodies_summary` / `solidworks_get_bounding_box` 复核再交付。
+* 说「完成」之前必须有截图 + 包围盒数字两类证据。
+
+## 七、验收标准（不能只做语法检查）
+1. `solidworks_get_bounding_box` 的数值与设计值一致（容差 0.5mm）。
+2. `solidworks_inspect_view_image` 的图能看出结构正确（不是线框、没有错位穿模）。
+3. 装配体能重新打开且组件数正确（`selftest.py` 里的「重开装配体校验」就是这个意思）。

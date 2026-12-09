@@ -1,0 +1,32 @@
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node dependencies (if any)
+node_modules/
+
+# Runtime logs, backups & temp outputs
+logs/
+*.log
+*.bak
+*.orig
+*.tmp
+selftest_out/
+demo_output/
+
+# Environment secrets & OS noise
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+desktop.ini
